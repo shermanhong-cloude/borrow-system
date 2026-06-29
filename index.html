@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>器材借用管理系統</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f6; padding: 20px; max-width: 900px; margin: auto; }
+        h2 { color: #333; }
+        .card { background: white; padding: 20px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        .form-group { display: flex; gap: 10px; margin-bottom: 15px; flex-wrap: wrap; }
+        input { flex: 1; min-width: 150px; padding: 10px; border: 1px solid #ccc; border-radius: 4px; font-size: 16px; }
+        button { padding: 10px 20px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; font-weight: bold; transition: opacity 0.2s; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        .btn-submit { background-color: #007bff; color: white; }
+        .btn-return { background-color: #28a745; color: white; font-size: 13px; padding: 6px 12px; }
+        .btn-cancel { background-color: #dc3545; color: white; font-size: 13px; padding: 6px 12px; }
+        .btn-refresh { background-color: #6c757d; color: white; font-size: 14px; padding: 7px 14px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 12px 10px; text-align: left; border-bottom: 1px solid #ddd; font-size: 14px; }
+        th { background-color: #f8f9fa; font-size: 13px; color: #555; }
+        .status-borrowed { color: #d9534f; font-weight: bold; }
+        .status-returned { color: #5cb85c; font-weight: bold; }
+        .header-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; flex-wrap: wrap; gap: 8px; }
+        .header-row h3 { margin: 0; }
+        #statusMsg { font-size: 13px; color: #888; margin-top: 6px; min-height: 18px; }
+        .loading-row td { text-align: center; color: #999; padding: 24px; }
+        .spinner { display: inline-block; width: 16px; height: 16px; border: 2px solid #ccc; border-top-color: #007bff; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: middle; margin-right: 6px; }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .action-btns { display: flex; gap: 6px; }
+    </style>
+</head>
+<body>
+
+<h2>🔧 器材借用管理系統</h2>
+
+<!-- 借用表單 -->
+<div class="card">
+    <h3>新增借用</h3>
+    <div class="form-group">
+        <input type="text" id="userName" placeholder="請輸入借用人姓名" required>
+        <input type="text" id="itemName" placeholder="請輸入器材名稱" required>
+        <button class="btn-submit" id="borrowBtn" onclick="borrowItem()">登記借出</button>
+    </div>
+    <div id="statusMsg"></div>
+</div>
+
+<!-- 借用清單 -->
+<div class="card">
+    <div class="header-row">
+        <h3>📋 借用紀錄（雲端同步）</h3>
+        <button class="btn-refresh" onclick="loadRecords()">🔄 重新整理</button>
+    </div>
+    <table id="recordTable">
+        <thead>
+            <tr>
+                <th>姓名</th>
+                <th>器材</th>
+                <th>借出時間</th>
+                <th>歸還時間</th>
+                <th>狀態</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody id="tableBody">
+            <tr class="loading-row"><td colspan="6"><span class="spinner"></span>載入中...</td></tr>
+        </tbody>
+    </table>
+</div>
+
+<script>
+    // ★ 你的 Apps Script 網址（已填入）
+    const GAS_URL = 'https://script.google.com/macros/s/AKfycbx8EL9cQ3YuCsfO_vyO63LAZ4UUdeeIRCd5g5iJSnZERVQM8WP7pKsLeIvVdglQDIXsFg/exec';
+
+    let records = [];
+
+    function setStatus(msg, color = '#888') {
+        const el = document.getElementById('statusMsg');
+        el.style.color = color;
+        el.textContent = msg;
+    }
+
+    function getCurrentTime() {
+        return new Date().toLocaleString('zh-TW', { hour12: false });
+    }
+
+    // ── 讀取雲端資料 ──
+    async function loadRecords() {
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = '<tr class="loading-row"><td colspan="6"><span class="spinner"></span>從雲端載入中...</td></tr>';
+        try {
+            const res = await fetch(GAS_URL + '?action=getAll', { method: 'GET' });
+            const data = await res.json();
+            if (data.result === 'success') {
+                records = data.records;
+                renderTable();
+            } else {
+                tbody.innerHTML = '<tr class="loading-row"><td colspan="6">⚠️ 載入失敗，請點「重新整理」重試</td></tr>';
+            }
+        } catch (e) {
+            tbody.innerHTML = '<tr class="loading-row"><td colspan="6">❌ 無法連線，請確認網址或網路</td></tr>';
+            console.error(e);
+        }
+    }
+
+    // ── 登記借出 ──
+    async function borrowItem() {
+        const name = document.getElementById('userName').value.trim();
+        const item = document.getElementById('itemName').value.trim();
+        if (!name || !item) { alert('請填寫姓名與器材名稱！'); return; }
+
+        const btn = document.getElementById('borrowBtn');
+        btn.disabled = true;
+        setStatus('⏳ 正在寫入雲端...');
+
+        try {
+            const res = await fetch(GAS_URL, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'borrow', name, item, borrowTime: getCurrentTime() }),
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+            });
+            const data = await res.json();
+            if (data.result === 'success') {
+                setStatus('✅ 雲端登記成功！', '#28a745');
+                document.getElementById('userName').value = '';
+                document.getElementById('itemName').value = '';
+                await loadRecords();
+            } else {
+                setStatus('⚠️ 寫入失敗：' + (data.error || '未知錯誤'), '#d9534f');
+            }
+        } catch (e) {
+            setStatus('❌ 連線錯誤，請稍後再試', '#d9534f');
+            console.error(e);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+
+    // ── 歸還 ──
+    async function returnItem(rowIndex) {
+        if (!confirm('確定標記為「已歸還」？')) return;
+        setStatus('⏳ 更新中...');
+        try {
+            const res = await fetch(GAS_URL, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'return', rowIndex, returnTime: getCurrentTime() }),
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+            });
+            const data = await res.json();
+            if (data.result === 'success') {
+                setStatus('✅ 已標記歸還', '#28a745');
+                await loadRecords();
+            } else {
+                setStatus('⚠️ 更新失敗', '#d9534f');
+            }
+        } catch (e) {
+            setStatus('❌ 連線錯誤', '#d9534f');
+        }
+    }
+
+    // ── 刪除 ──
+    async function cancelItem(rowIndex) {
+        if (!confirm('確定要刪除這筆借用紀錄嗎？')) return;
+        setStatus('⏳ 刪除中...');
+        try {
+            const res = await fetch(GAS_URL, {
+                method: 'POST',
+                body: JSON.stringify({ action: 'delete', rowIndex }),
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+            });
+            const data = await res.json();
+            if (data.result === 'success') {
+                setStatus('✅ 已刪除', '#6c757d');
+                await loadRecords();
+            } else {
+                setStatus('⚠️ 刪除失敗', '#d9534f');
+            }
+        } catch (e) {
+            setStatus('❌ 連線錯誤', '#d9534f');
+        }
+    }
+
+    // ── 渲染表格 ──
+    function renderTable() {
+        const tbody = document.getElementById('tableBody');
+        tbody.innerHTML = '';
+        if (!records || records.length === 0) {
+            tbody.innerHTML = '<tr class="loading-row"><td colspan="6">目前沒有借用紀錄</td></tr>';
+            return;
+        }
+        records.forEach(record => {
+            const tr = document.createElement('tr');
+            const isBorrowed = record.status === '使用中';
+            const statusHtml = isBorrowed
+                ? '<span class="status-borrowed">使用中</span>'
+                : '<span class="status-returned">已歸還</span>';
+            const actionHtml = isBorrowed
+                ? `<div class="action-btns">
+                     <button class="btn-return" onclick="returnItem(${record.rowIndex})">歸還</button>
+                     <button class="btn-cancel" onclick="cancelItem(${record.rowIndex})">刪除</button>
+                   </div>`
+                : `<div class="action-btns">
+                     <button class="btn-cancel" onclick="cancelItem(${record.rowIndex})">刪除</button>
+                   </div>`;
+            tr.innerHTML = `
+                <td>${record.name}</td>
+                <td>${record.item}</td>
+                <td>${record.borrowTime}</td>
+                <td>${record.returnTime || '-'}</td>
+                <td>${statusHtml}</td>
+                <td>${actionHtml}</td>
+            `;
+            tbody.appendChild(tr);
+        });
+    }
+
+    // 頁面載入時從雲端讀取
+    loadRecords();
+</script>
+</body>
+</html>
